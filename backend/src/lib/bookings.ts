@@ -34,7 +34,7 @@ interface CandidateBay {
 }
 
 /** Fetch bookings that could overlap [windowStart, windowEnd] for given bays. */
-async function fetchNearbyBookings(
+export async function fetchNearbyBookings(
   client: PoolClient,
   bayIds: string[],
   windowStart: Date,
@@ -66,7 +66,7 @@ async function fetchNearbyBookings(
   return rows;
 }
 
-function overlaps(
+export function overlaps(
   existingStart: Date,
   existingMinutes: number,
   newStart: Date,
@@ -103,6 +103,64 @@ export async function getSlotAvailability(slotTime: Date) {
       totalBays: bays.rows.length,
     };
   });
+}
+
+export interface FreeBay {
+  id: string;
+  bay_number: number;
+}
+
+/**
+ * Find a free operational bay for a booking window [start, start+minutes).
+ * Excludes excludeBayIds, prefers bays closest to preferredBayNumber.
+ * Used for maintenance reassignment and walk-in bay assignment.
+ */
+export async function findFreeBay(
+  client: PoolClient,
+  start: Date,
+  durationMinutes: number,
+  opts: { excludeBayIds?: string[]; preferredBayNumber?: number } = {}
+): Promise<FreeBay | null> {
+  const bays = await client.query<FreeBay>(
+    `SELECT id, bay_number FROM bays
+     WHERE status <> 'MAINTENANCE'
+       AND id <> ALL($1)
+     ORDER BY bay_number`,
+    [opts.excludeBayIds ?? []]
+  );
+  if (bays.rows.length === 0) return null;
+
+  const end = new Date(start.getTime() + durationMinutes * 60_000);
+  const existing = await fetchNearbyBookings(
+    client,
+    bays.rows.map((b) => b.id),
+    start,
+    end
+  );
+  const busy = new Set(
+    existing
+      .filter((b) => overlaps(b.scheduled_time, b.service_minutes + b.addon_minutes, start, durationMinutes))
+      .map((b) => b.bay_id)
+  );
+
+  const free = bays.rows.filter((b) => !busy.has(b.id));
+  if (free.length === 0) return null;
+  if (opts.preferredBayNumber !== undefined) {
+    free.sort(
+      (a, b) => Math.abs(a.bay_number - opts.preferredBayNumber!) - Math.abs(b.bay_number - opts.preferredBayNumber!)
+    );
+  }
+  return free[0];
+}
+
+/** Find any currently-free bay for immediate (walk-in) work. */
+export async function findAvailableBayNow(client: PoolClient): Promise<FreeBay | null> {
+  const { rows } = await client.query<FreeBay>(
+    `SELECT id, bay_number FROM bays
+     WHERE status = 'AVAILABLE' AND current_booking_id IS NULL
+     ORDER BY bay_number LIMIT 1`
+  );
+  return rows[0] ?? null;
 }
 
 export interface CreateBookingInput {
