@@ -34,7 +34,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: backend/Dockerfile
     container_name: cwms-api
     restart: unless-stopped
     ports:
