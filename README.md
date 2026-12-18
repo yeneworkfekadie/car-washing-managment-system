@@ -11,15 +11,25 @@ Production-grade car wash management system per `SRS-CWMS-2026-V2.0`.
 - **Notifications:** Twilio SMS + SendGrid Email via BullMQ workers
 - **Web:** React 19 + Vite + Tailwind PWA (customer portal, attendant POS, admin console)
 
-## Quick start
+## Quick start (Docker — recommended)
+
+```bash
+cp .env.example .env        # fill in secrets (JWT_SECRET required)
+docker compose up -d --build   # postgres + redis + api (all containerized)
+npm run db:migrate          # run from host, or: docker exec cwms-postgres psql ...
+npm run db:seed
+```
+
+API: http://localhost:4000 — check `curl localhost:4000/health`
+
+## Quick start (local dev, no API container)
 
 ```bash
 npm install
-cp .env.example .env        # fill in secrets
-npm run db:up               # postgres + redis via docker compose
-npm run db:migrate          # apply SQL migrations
-npm run db:seed             # catalog, bays, demo users (password: password123)
-npm run dev:api             # API on :4000
+cp .env.example .env
+docker compose up -d postgres redis   # infra only
+npm run db:migrate && npm run db:seed
+npm run dev:api                        # tsx watch on :4000
 ```
 
 ## Repo layout
