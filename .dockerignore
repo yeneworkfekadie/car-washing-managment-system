@@ -1,8 +1,8 @@
 node_modules
-dist
+**/dist
 .git
 .env
 .env.local
 *.log
 coverage
-apps/web
+*.tsbuildinfo
