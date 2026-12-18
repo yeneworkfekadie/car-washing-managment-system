@@ -1,10 +1,42 @@
-# Car Wash Management System (CWMS)
+# CWMS — Car Wash Management System
 
-An enterprise-grade, web-based **Car Wash Management System** engineered for conflict-free online scheduling, PCI-DSS SAQ A payment & subscription orchestration via Stripe, and real-time on-site wash bay operations.
+Production-grade car wash management system per `SRS-CWMS-2026-V2.0`.
 
-### Key Capabilities
-- **Atomic Slot Booking:** PostgreSQL advisory locks + 15-minute checkout holds prevent double-booking under high concurrency.
-- **Dynamic Pricing Engine:** Integer-cent pricing with vehicle category multipliers (`Sedan`, `SUV`, `Truck/Van`), add-ons, promo codes, and tax calculation.
-- **Stripe Payments & Memberships:** Hosted Stripe Checkout, idempotent webhook processing, automated dunning recovery, and Stripe Customer Portal.
-- **Real-Time Attendant POS:** WebSocket-synced 3-column Kanban board (`Waiting`, `In Progress`, `Ready for Pickup`) with IndexedDB offline resilience and walk-in FIFO wait estimation.
-- **Automated Operations:** BullMQ background workers for abandoned-hold expiration, no-show grace-period enforcement, and SMS/email notifications.
+## Stack
+
+- **API:** Node.js 22+, TypeScript, Fastify, BullMQ, `ws` (real-time), Zod
+- **DB:** PostgreSQL 16 (`pg`, parameterized SQL, money in integer cents)
+- **Cache/Queue:** Redis 7
+- **Payments:** Stripe (Checkout, Billing, Portal, Webhooks, Tax) — SAQ A
+- **Notifications:** Twilio SMS + SendGrid Email via BullMQ workers
+- **Web:** React 19 + Vite + Tailwind PWA (customer portal, attendant POS, admin console)
+
+## Quick start
+
+```bash
+npm install
+cp .env.example .env        # fill in secrets
+npm run db:up               # postgres + redis via docker compose
+npm run db:migrate          # apply SQL migrations
+npm run db:seed             # catalog, bays, demo users (password: password123)
+npm run dev:api             # API on :4000
+```
+
+## Repo layout
+
+```
+db/migrations/    Ordered SQL migrations
+db/seed.mjs       Deterministic seed data
+packages/shared/  Zod schemas, pricing math, FSM rules
+apps/api/         REST API + WebSockets + workers
+apps/web/         React PWA (customer / attendant / admin)
+```
+
+## Milestones
+
+1. Foundation & data layer (this milestone)
+2. Auth, RBAC & vehicles
+3. Booking engine, concurrency & Stripe
+4. Operations, WebSockets & notifications
+5. Subscriptions & analytics
+6. Frontend PWA + verification suite

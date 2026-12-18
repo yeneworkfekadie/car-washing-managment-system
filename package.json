@@ -1,0 +1,27 @@
+{
+  "name": "cwms",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Car Wash Management System (SRS-CWMS-2026-V2.0)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w packages/shared && npm run build -w apps/api",
+    "test": "npm run test -w packages/shared && npm run test -w apps/api",
+    "db:up": "docker compose up -d postgres redis",
+    "db:down": "docker compose down",
+    "db:migrate": "node db/migrate.mjs",
+    "db:seed": "node db/seed.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "argon2": "^0.41.1",
+    "pg": "^8.13.1"
+  }
+}

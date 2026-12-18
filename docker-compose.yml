@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cwms-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cwms
+      POSTGRES_PASSWORD: cwms_dev_password
+      POSTGRES_DB: cwms
+    ports:
+      - "5434:5432"
+    volumes:
+      - cwms_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cwms -d cwms"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: cwms-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - cwms_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: forward Stripe webhooks to local API (requires stripe CLI login)
+  # stripe-cli:
+  #   image: stripe/stripe-cli:latest
+  #   container_name: cwms-stripe-cli
+  #   profiles: ["stripe"]
+  #   command: listen --forward-to http://host.docker.internal:4000/api/v1/webhooks/stripe
+  #   extra_hosts:
+  #     - "host.docker.internal:host-gateway"
+
+volumes:
+  cwms_pgdata:
+  cwms_redisdata:
