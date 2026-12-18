@@ -17,9 +17,12 @@ import { createBookingCheckoutSession, createRefund, stripeEnabled } from '../li
 import {
   createBookingAtomic,
   getSlotAvailability,
+  findAvailableBayNow,
   SlotConflictError,
   BookingValidationError,
 } from '../lib/bookings.js';
+import { broadcastEvent } from '../lib/ws.js';
+import { enqueueEmail } from '../workers/notifications.js';
 import { config } from '../config.js';
 
 const STAFF: UserRole[] = ['ATTENDANT', 'MANAGER', 'ADMIN'];
@@ -292,6 +295,22 @@ export async function bookingRoutes(app: FastifyInstance) {
       );
     });
 
+    setImmediate(async () => {
+      try {
+        const { rows } = await query<{ email: string; name: string }>(
+          `SELECT email, name FROM users WHERE id = $1`, [booking.user_id]
+        );
+        const c = rows[0];
+        if (c) {
+          await enqueueEmail(
+            c.email,
+            'Booking cancelled — CWMS',
+            `Hi ${c.name}, your booking has been cancelled. Refund of $${(refundCents / 100).toFixed(2)} issued if applicable.`
+          );
+        }
+      } catch { /* notification is best-effort */ }
+    });
+
     return ok(reply, { cancelled: true, refundCents, refundPercent });
   });
 
@@ -317,19 +336,38 @@ export async function bookingRoutes(app: FastifyInstance) {
         return { error: 'INVALID_STATE_TRANSITION' as const, from: booking.status };
       }
 
-      await client.query(`UPDATE bookings SET status = $2 WHERE id = $1`, [id, status]);
+      // Resolve bay assignment BEFORE mutating status so failures roll back cleanly
+      let assignedBayId: string | null = null;
+      if (status === 'IN_PROGRESS' && !booking.bay_id) {
+        const free = await findAvailableBayNow(client);
+        if (!free) return { error: 'NO_BAYS_AVAILABLE' as const };
+        assignedBayId = free.id;
+      }
+
+      await client.query(`UPDATE bookings SET status = $2${assignedBayId ? ', bay_id = $3' : ''} WHERE id = $1`,
+        assignedBayId ? [id, status, assignedBayId] : [id, status]);
 
       // Bay side-effects
-      if (status === 'IN_PROGRESS' && booking.bay_id) {
-        await client.query(
-          `UPDATE bays SET status = 'OCCUPIED', current_booking_id = $2, updated_at = NOW() WHERE id = $1`,
-          [booking.bay_id, id]
+      if (status === 'IN_PROGRESS') {
+        const bayId = booking.bay_id ?? assignedBayId;
+        if (bayId) {
+          await client.query(
+            `UPDATE bays SET status = 'OCCUPIED', current_booking_id = $2, updated_at = NOW() WHERE id = $1`,
+            [bayId, id]
+          );
+        }
+      } else if (status === 'COMPLETED') {
+        const { rows: fresh } = await client.query<{ bay_id: string | null }>(
+          `SELECT bay_id FROM bookings WHERE id = $1`,
+          [id]
         );
-      } else if (status === 'COMPLETED' && booking.bay_id) {
-        await client.query(
-          `UPDATE bays SET status = 'AVAILABLE', current_booking_id = NULL, updated_at = NOW() WHERE id = $1`,
-          [booking.bay_id]
-        );
+        const bayId = fresh[0]?.bay_id ?? booking.bay_id;
+        if (bayId) {
+          await client.query(
+            `UPDATE bays SET status = 'AVAILABLE', current_booking_id = NULL, updated_at = NOW() WHERE id = $1`,
+            [bayId]
+          );
+        }
       }
 
       await auditLog(
@@ -348,8 +386,12 @@ export async function bookingRoutes(app: FastifyInstance) {
 
     if ('error' in result) {
       if (result.error === 'NOT_FOUND') return fail(reply, 404, 'NOT_FOUND', 'Booking not found');
+      if (result.error === 'NO_BAYS_AVAILABLE') {
+        return fail(reply, 409, 'SLOT_CONFLICT', 'No bay available to start the wash');
+      }
       return fail(reply, 422, 'INVALID_STATE_TRANSITION', `Cannot transition ${result.from} -> ${status}`);
     }
+    await broadcastEvent('booking.status_changed', { bookingId: id, status });
     return ok(reply, { id, status });
   });
 }
