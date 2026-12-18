@@ -31,6 +31,29 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: cwms-api
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Container-internal hostnames override .env values
+      DATABASE_URL: postgres://cwms:cwms_dev_password@postgres:5432/cwms
+      REDIS_URL: redis://redis:6379
+      PORT: 4000
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   # Optional: forward Stripe webhooks to local API (requires stripe CLI login)
   # stripe-cli:
   #   image: stripe/stripe-cli:latest
