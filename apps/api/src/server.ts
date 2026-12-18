@@ -1,15 +1,20 @@
 import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { redis } from './redis.js';
 import { ok, errorHandler } from './lib/envelope.js';
+import { authRoutes } from './routes/auth.js';
+import { vehicleRoutes } from './routes/vehicles.js';
 
 const app = Fastify({
   logger: { level: config.env === 'production' ? 'info' : 'debug' },
   genReqId: () => crypto.randomUUID(),
+  trustProxy: true,
 });
 
 app.setErrorHandler(errorHandler);
+await app.register(cookie);
 
 app.get('/health', async (_req, reply) => {
   const checks: Record<string, string> = { status: 'ok' };
@@ -29,7 +34,15 @@ app.get('/health', async (_req, reply) => {
   return ok(reply, checks, healthy ? 200 : 503);
 });
 
-// API routes are registered under /api/v1 (added in later milestones)
+await app.register(
+  async (api) => {
+    await api.register(authRoutes, { prefix: '/auth' });
+    await api.register(vehicleRoutes, { prefix: '/vehicles' });
+    // Later milestones: /bookings, /checkout, /webhooks/stripe, /bays,
+    // /subscriptions, /admin/*, /services catalog, /ws
+  },
+  { prefix: '/api/v1' }
+);
 
 const start = async () => {
   try {
