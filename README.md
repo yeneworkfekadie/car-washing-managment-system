@@ -15,12 +15,14 @@ Production-grade car wash management system per `SRS-CWMS-2026-V2.0`.
 
 ```bash
 cp .env.example .env        # fill in secrets (JWT_SECRET required)
-docker compose up -d --build   # postgres + redis + api (all containerized)
+docker compose up -d --build   # postgres + redis + api + frontend
 npm run db:migrate          # run from host, or: docker exec cwms-postgres psql ...
 npm run db:seed
 ```
 
-API: http://localhost:4000 — check `curl localhost:4000/health`
+- Frontend (PWA): http://localhost:8080
+- API: http://localhost:4000 — check `curl localhost:4000/health`
+- Postgres: localhost:5434 · Redis: localhost:6380
 
 ## Quick start (local dev, no API container)
 
