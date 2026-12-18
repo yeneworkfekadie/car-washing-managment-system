@@ -54,14 +54,17 @@ services:
       redis:
         condition: service_healthy
 
-  # Optional: forward Stripe webhooks to local API (requires stripe CLI login)
-  # stripe-cli:
-  #   image: stripe/stripe-cli:latest
-  #   container_name: cwms-stripe-cli
-  #   profiles: ["stripe"]
-  #   command: listen --forward-to http://host.docker.internal:4000/api/v1/webhooks/stripe
-  #   extra_hosts:
-  #     - "host.docker.internal:host-gateway"
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: cwms-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
 
 volumes:
   cwms_pgdata:
