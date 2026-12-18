@@ -29,17 +29,18 @@ npm install
 cp .env.example .env
 docker compose up -d postgres redis   # infra only
 npm run db:migrate && npm run db:seed
-npm run dev:api                        # tsx watch on :4000
+npm run dev:backend                   # tsx watch on :4000
+npm run dev:frontend                  # vite dev server on :5173
 ```
 
 ## Repo layout
 
 ```
-db/migrations/    Ordered SQL migrations
-db/seed.mjs       Deterministic seed data
-packages/shared/  Zod schemas, pricing math, FSM rules
-apps/api/         REST API + WebSockets + workers
-apps/web/         React PWA (customer / attendant / admin)
+backend/           REST API + WebSockets + BullMQ workers (Fastify, TS)
+frontend/          React PWA — customer portal, attendant POS, admin console
+db/migrations/     Ordered SQL migrations
+db/seed.mjs        Deterministic seed data
+packages/shared/   Zod schemas, pricing math, FSM rules (used by both sides)
 ```
 
 ## Milestones
