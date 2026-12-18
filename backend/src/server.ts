@@ -6,6 +6,10 @@ import { redis } from './redis.js';
 import { ok, errorHandler } from './lib/envelope.js';
 import { authRoutes } from './routes/auth.js';
 import { vehicleRoutes } from './routes/vehicles.js';
+import { bookingRoutes } from './routes/bookings.js';
+import { catalogRoutes } from './routes/catalog.js';
+import { webhookRoutes } from './routes/webhooks.js';
+import { initWorkers, closeWorkers } from './workers/index.js';
 
 const app = Fastify({
   logger: { level: config.env === 'production' ? 'info' : 'debug' },
@@ -38,14 +42,18 @@ await app.register(
   async (api) => {
     await api.register(authRoutes, { prefix: '/auth' });
     await api.register(vehicleRoutes, { prefix: '/vehicles' });
-    // Later milestones: /bookings, /checkout, /webhooks/stripe, /bays,
-    // /subscriptions, /admin/*, /services catalog, /ws
+    await api.register(bookingRoutes, { prefix: '/bookings' });
+    await api.register(catalogRoutes); // /services, /add-ons
+    // Stripe webhook needs raw body — encapsulated context with string parser
+    await api.register(webhookRoutes, { prefix: '/webhooks' });
+    // Later milestones: /checkout, /bays, /subscriptions, /admin/*, /ws
   },
   { prefix: '/api/v1' }
 );
 
 const start = async () => {
   try {
+    await initWorkers();
     await app.listen({ port: config.port, host: '0.0.0.0' });
     app.log.info(`CWMS API listening on http://localhost:${config.port}`);
   } catch (err) {
@@ -53,6 +61,15 @@ const start = async () => {
     process.exit(1);
   }
 };
+
+const shutdown = async () => {
+  await closeWorkers().catch(() => {});
+  await app.close();
+  await pool.end();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 start();
 
