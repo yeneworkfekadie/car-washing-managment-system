@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { query, withTransaction } from '../db.js';
 import { assertBookingTransition } from '@cwms/shared';
 import type { BookingStatus } from '@cwms/shared';
+import './notifications.js'; // starts the notification worker on import
 
 /**
  * BullMQ workers:
@@ -94,6 +95,8 @@ export async function initWorkers() {
 }
 
 export async function closeWorkers() {
+  const { closeNotificationWorker } = await import('./notifications.js');
   await expireWorker.close();
   await bookingQueue.close();
+  await closeNotificationWorker();
 }
