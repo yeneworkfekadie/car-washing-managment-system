@@ -91,6 +91,14 @@ export const updateRoleSchema = z.object({
   role: z.enum(USER_ROLES),
 });
 
+export const bookingAvailabilityQuerySchema = z.object({
+  slotTime: z.string().datetime({ offset: true }),
+});
+
+export const bookingCancelSchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+
 export const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
