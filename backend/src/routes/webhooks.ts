@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type Stripe from 'stripe';
-import { withTransaction } from '../db.js';
+import { withTransaction, query } from '../db.js';
 import { ok, fail } from '../lib/envelope.js';
 import { constructWebhookEvent } from '../lib/stripe.js';
 import { scheduleNoShowCheck } from '../workers/index.js';
+import { enqueueEmail, enqueueSms } from '../workers/notifications.js';
 import { auditLog } from '../lib/audit.js';
 
 /**
@@ -100,10 +101,32 @@ async function handleCheckoutCompleted(
     client
   );
 
-  // Schedule no-show check after commit
+  // Post-commit side effects: no-show check + customer notification
   if (booking.scheduled_time) {
     setImmediate(() => scheduleNoShowCheck(bookingId, booking.scheduled_time!).catch(() => {}));
   }
+  setImmediate(async () => {
+    try {
+      const { rows } = await query<{ email: string; name: string; phone: string | null; service_name: string }>(
+        `SELECT u.email, u.name, u.phone, s.name AS service_name
+         FROM bookings b
+         JOIN users u ON u.id = b.user_id
+         JOIN services s ON s.id = b.service_id
+         WHERE b.id = $1`,
+        [bookingId]
+      );
+      const c = rows[0];
+      if (!c) return;
+      const when = booking.scheduled_time
+        ? new Date(booking.scheduled_time).toUTCString()
+        : 'walk-in';
+      const text = `Hi ${c.name}, your ${c.service_name} booking is confirmed for ${when}. See you soon!`;
+      await enqueueEmail(c.email, 'Booking confirmed — CWMS', text);
+      if (c.phone) await enqueueSms(c.phone, text);
+    } catch (err) {
+      console.error('[webhook] notification enqueue failed:', (err as Error).message);
+    }
+  });
   return { handled: true, bookingId };
 }
 
