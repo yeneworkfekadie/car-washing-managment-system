@@ -53,6 +53,8 @@ interface BookingRow {
   staging_stall_id: string | null;
   total_amount_cents: number | null;
   notes: string | null;
+  started_at: Date | null;
+  completed_at: Date | null;
   created_at: Date;
 }
 
@@ -70,6 +72,8 @@ function toBookingDto(b: BookingRow) {
     stagingStallId: b.staging_stall_id,
     totalAmountCents: b.total_amount_cents,
     notes: b.notes,
+    startedAt: b.started_at?.toISOString() ?? null,
+    completedAt: b.completed_at?.toISOString() ?? null,
     createdAt: b.created_at.toISOString(),
   };
 }
