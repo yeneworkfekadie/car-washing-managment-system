@@ -6,6 +6,7 @@ import { constructWebhookEvent } from '../lib/stripe.js';
 import { scheduleNoShowCheck } from '../workers/index.js';
 import { enqueueEmail, enqueueSms } from '../workers/notifications.js';
 import { auditLog } from '../lib/audit.js';
+import { getPlan } from '../lib/plans.js';
 
 /**
  * POST /api/v1/webhooks/stripe — raw-body HMAC verification + DB-level
@@ -50,8 +51,16 @@ export async function webhookRoutes(app: FastifyInstance) {
           return handleChargeRefunded(client, event.data.object as Stripe.Charge);
         case 'charge.dispute.created':
           return handleDispute(client, event.data.object as Stripe.Dispute);
+        case 'invoice.paid':
+          return handleInvoicePaid(client, event.data.object as Stripe.Invoice);
+        case 'invoice.payment_failed':
+          return handleInvoicePaymentFailed(client, event.data.object as Stripe.Invoice);
+        case 'customer.subscription.created':
+        case 'customer.subscription.updated':
+          return handleSubscriptionUpsert(client, event.data.object as Stripe.Subscription);
+        case 'customer.subscription.deleted':
+          return handleSubscriptionDeleted(client, event.data.object as Stripe.Subscription);
         default:
-          // invoice.*, customer.subscription.* handled in Milestone 5
           return { handled: false as const, type: event.type };
       }
     });
@@ -185,4 +194,153 @@ async function handleDispute(client: import('pg').PoolClient, dispute: Stripe.Di
     client
   );
   return { handled: true, disputeId: dispute.id };
+}
+
+// ---------------------------------------------------------------------------
+// Subscription billing (Milestone 5)
+// ---------------------------------------------------------------------------
+
+/** Map Stripe subscription statuses onto our CHECK-constrained enum. */
+const SUB_STATUS_MAP: Record<string, string> = {
+  active: 'ACTIVE',
+  trialing: 'ACTIVE',
+  past_due: 'PAST_DUE',
+  unpaid: 'UNPAID',
+  incomplete: 'UNPAID',
+  paused: 'PAST_DUE',
+  canceled: 'CANCELED',
+  incomplete_expired: 'CANCELED',
+};
+
+function stripeSubStatus(s: Stripe.Subscription): string {
+  return SUB_STATUS_MAP[s.status] ?? 'UNPAID';
+}
+
+function stripeCustomerId(c: Stripe.Subscription['customer']): string | null {
+  if (!c) return null;
+  return typeof c === 'string' ? c : c.id;
+}
+
+function subscriptionPeriodEnd(sub: Stripe.Subscription): Date | null {
+  const s = sub as unknown as Record<string, unknown>;
+  const top = s.current_period_end as number | undefined;
+  const item = (sub.items?.data?.[0] as unknown as Record<string, unknown> | undefined)
+    ?.current_period_end as number | undefined;
+  const ts = top ?? item;
+  return ts ? new Date(ts * 1000) : null;
+}
+
+/** Extract the subscription id from an Invoice across Stripe API versions. */
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const direct = (invoice as unknown as { subscription?: string | { id: string } | null }).subscription;
+  if (typeof direct === 'string') return direct;
+  if (direct && typeof direct === 'object') return direct.id;
+  const parent = (invoice as unknown as {
+    parent?: { subscription_details?: { subscription?: string | { id: string } } };
+  }).parent;
+  const nested = parent?.subscription_details?.subscription;
+  if (typeof nested === 'string') return nested;
+  if (nested && typeof nested === 'object') return nested.id;
+  return null;
+}
+
+function invoicePeriodEnd(invoice: Stripe.Invoice): Date | null {
+  const ts = invoice.lines?.data?.[0]?.period?.end;
+  return ts ? new Date(ts * 1000) : null;
+}
+
+async function upsertSubscriptionFromStripe(
+  client: import('pg').PoolClient,
+  sub: Stripe.Subscription,
+  overrides?: { status?: string; currentPeriodEnd?: Date | null; resetQuota?: boolean }
+) {
+  const userId = sub.metadata?.user_id;
+  if (!userId) return { handled: false, reason: 'no user_id metadata' };
+
+  const planId = sub.metadata?.plan_id ?? null;
+  const plan = planId ? getPlan(planId) : null;
+  const status = overrides?.status ?? stripeSubStatus(sub);
+  const periodEnd = overrides?.currentPeriodEnd !== undefined
+    ? overrides.currentPeriodEnd
+    : subscriptionPeriodEnd(sub);
+  const customerId = stripeCustomerId(sub.customer);
+  const vehicleId = sub.metadata?.vehicle_id || null;
+
+  const { rows } = await client.query<{ id: string }>(
+    `INSERT INTO subscriptions
+       (user_id, vehicle_id, stripe_customer_id, stripe_subscription_id, plan_id,
+        status, monthly_wash_quota, washes_used_this_period, current_period_end,
+        cancel_at_period_end)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (stripe_subscription_id) DO UPDATE SET
+       status = EXCLUDED.status,
+       current_period_end = COALESCE(EXCLUDED.current_period_end, subscriptions.current_period_end),
+       cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+       plan_id = COALESCE(EXCLUDED.plan_id, subscriptions.plan_id),
+       monthly_wash_quota = COALESCE(EXCLUDED.monthly_wash_quota, subscriptions.monthly_wash_quota),
+       washes_used_this_period = CASE WHEN $11 THEN 0 ELSE subscriptions.washes_used_this_period END
+     RETURNING id`,
+    [
+      userId, vehicleId, customerId, sub.id, planId, status,
+      plan?.monthlyWashQuota ?? null,
+      0,
+      periodEnd, sub.cancel_at_period_end ?? false,
+      overrides?.resetQuota ?? false,
+    ]
+  );
+  return { handled: true, subscriptionId: rows[0]?.id, stripeSubscriptionId: sub.id, status };
+}
+
+async function handleSubscriptionUpsert(
+  client: import('pg').PoolClient,
+  sub: Stripe.Subscription
+) {
+  return upsertSubscriptionFromStripe(client, sub);
+}
+
+async function handleSubscriptionDeleted(
+  client: import('pg').PoolClient,
+  sub: Stripe.Subscription
+) {
+  const result = await upsertSubscriptionFromStripe(client, sub, { status: 'CANCELED' });
+  await auditLog(
+    {
+      action: 'SUBSCRIPTION_CANCELED',
+      entityType: 'subscription',
+      entityId: result.subscriptionId ?? sub.id,
+      changes: { stripeSubscriptionId: sub.id },
+    },
+    client
+  );
+  return result;
+}
+
+async function handleInvoicePaid(client: import('pg').PoolClient, invoice: Stripe.Invoice) {
+  const subId = invoiceSubscriptionId(invoice);
+  if (!subId) return { handled: false, reason: 'no subscription id on invoice' };
+
+  const periodEnd = invoicePeriodEnd(invoice);
+  const { rowCount } = await client.query(
+    `UPDATE subscriptions SET
+       status = 'ACTIVE',
+       current_period_end = COALESCE($2, current_period_end),
+       washes_used_this_period = 0
+     WHERE stripe_subscription_id = $1`,
+    [subId, periodEnd]
+  );
+  if ((rowCount ?? 0) === 0) {
+    // Subscription row may not exist yet (invoice before subscription.created)
+    return { handled: false, reason: 'subscription not found', stripeSubscriptionId: subId };
+  }
+  return { handled: true, stripeSubscriptionId: subId };
+}
+
+async function handleInvoicePaymentFailed(client: import('pg').PoolClient, invoice: Stripe.Invoice) {
+  const subId = invoiceSubscriptionId(invoice);
+  if (!subId) return { handled: false, reason: 'no subscription id on invoice' };
+  const { rowCount } = await client.query(
+    `UPDATE subscriptions SET status = 'PAST_DUE' WHERE stripe_subscription_id = $1`,
+    [subId]
+  );
+  return { handled: (rowCount ?? 0) > 0, stripeSubscriptionId: subId };
 }
