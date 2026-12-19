@@ -16,7 +16,8 @@
     "db:up": "docker compose up -d postgres redis",
     "db:down": "docker compose down",
     "db:migrate": "node db/migrate.mjs",
-    "db:seed": "node db/seed.mjs"
+    "db:seed": "node db/seed.mjs",
+    "test:e2e": "npm run test:e2e -w @cwms/backend"
   },
   "engines": {
     "node": ">=22"
