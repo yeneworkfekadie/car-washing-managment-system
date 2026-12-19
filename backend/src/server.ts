@@ -11,6 +11,8 @@ import { catalogRoutes } from './routes/catalog.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { bayRoutes } from './routes/bays.js';
 import { operationsRoutes } from './routes/operations.js';
+import { subscriptionRoutes } from './routes/subscriptions.js';
+import { adminRoutes } from './routes/admin.js';
 import { initWorkers, closeWorkers } from './workers/index.js';
 import { attachWebSocketServer, closeWebSockets } from './lib/ws.js';
 
@@ -48,6 +50,8 @@ await app.register(
     await api.register(bookingRoutes, { prefix: '/bookings' });
     await api.register(bayRoutes, { prefix: '/bays' });
     await api.register(operationsRoutes, { prefix: '/operations' });
+    await api.register(subscriptionRoutes, { prefix: '/subscriptions' });
+    await api.register(adminRoutes, { prefix: '/admin' });
     await api.register(catalogRoutes); // /services, /add-ons
     // Stripe webhook needs raw body — encapsulated context with string parser
     await api.register(webhookRoutes, { prefix: '/webhooks' });
