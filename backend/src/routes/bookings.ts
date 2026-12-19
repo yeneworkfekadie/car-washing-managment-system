@@ -75,7 +75,8 @@ function toBookingDto(b: BookingRow) {
 }
 
 const BOOKING_COLS = `id, user_id, vehicle_id, service_id, bay_id, status, scheduled_time,
-  hold_expires_at, is_walk_in, staging_stall_id, total_amount_cents, notes, created_at`;
+  hold_expires_at, is_walk_in, staging_stall_id, total_amount_cents, notes,
+  started_at, completed_at, created_at`;
 
 function isStaff(role: UserRole) {
   return STAFF.includes(role);
@@ -344,8 +345,12 @@ export async function bookingRoutes(app: FastifyInstance) {
         assignedBayId = free.id;
       }
 
-      await client.query(`UPDATE bookings SET status = $2${assignedBayId ? ', bay_id = $3' : ''} WHERE id = $1`,
-        assignedBayId ? [id, status, assignedBayId] : [id, status]);
+      const tsSet = status === 'IN_PROGRESS' ? ', started_at = NOW()'
+        : status === 'COMPLETED' ? ', completed_at = NOW()' : '';
+      const params = [id, status];
+      if (assignedBayId) params.push(assignedBayId);
+      const bayClause = assignedBayId ? `, bay_id = $${params.length}` : '';
+      await client.query(`UPDATE bookings SET status = $2${bayClause}${tsSet} WHERE id = $1`, params);
 
       // Bay side-effects
       if (status === 'IN_PROGRESS') {
