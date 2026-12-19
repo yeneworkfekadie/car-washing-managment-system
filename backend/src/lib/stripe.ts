@@ -67,6 +67,64 @@ export async function createBookingCheckoutSession(
   return { id: session.id, url: session.url ?? '' };
 }
 
+export interface SubscriptionCheckoutParams {
+  userId: string;
+  vehicleId: string | null;
+  planId: string;
+  customerEmail: string;
+  amountCents: number;
+  planName: string;
+  successUrl: string;
+  cancelUrl: string;
+}
+
+export async function createSubscriptionCheckoutSession(
+  p: SubscriptionCheckoutParams
+): Promise<CheckoutSessionResult> {
+  if (!stripe) {
+    const id = `sub_cs_mock_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    return { id, url: `${config.webPublicUrl}/checkout/mock?session_id=${id}&subscription=1&plan_id=${p.planId}` };
+  }
+  const session = await stripe.checkout.sessions.create({
+    mode: 'subscription',
+    customer_email: p.customerEmail,
+    client_reference_id: p.userId,
+    metadata: { user_id: p.userId, vehicle_id: p.vehicleId ?? '', plan_id: p.planId },
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: p.amountCents,
+        recurring: { interval: 'month' },
+        product_data: { name: p.planName },
+      },
+    }],
+    success_url: p.successUrl,
+    cancel_url: p.cancelUrl,
+  });
+  return { id: session.id, url: session.url ?? '' };
+}
+
+/** Return (creating if needed) the Stripe customer id for a user. */
+export async function ensureStripeCustomer(userId: string, email: string): Promise<string> {
+  if (!stripe) return `cus_mock_${userId.slice(0, 8)}`;
+  const customer = await stripe.customers.create({ email, metadata: { user_id: userId } });
+  return customer.id;
+}
+
+export async function createBillingPortalSession(customerId: string): Promise<string> {
+  if (!stripe) {
+    return `${config.webPublicUrl}/account/subscription/portal?customer=${customerId}`;
+  }
+  const session = await stripe.billingPortal.sessions.create({ customer: customerId });
+  return session.url;
+}
+
+export async function cancelStripeSubscription(subscriptionId: string): Promise<void> {
+  if (!stripe) return;
+  await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: true });
+}
+
 /** Verify + parse a webhook payload. Throws WebhookSignatureError on bad sig. */
 export function constructWebhookEvent(
   rawBody: string,
