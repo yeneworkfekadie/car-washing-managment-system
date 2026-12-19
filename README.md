@@ -35,6 +35,13 @@ npm run dev:backend                   # tsx watch on :4000
 npm run dev:frontend                  # vite dev server on :5173
 ```
 
+## Tests
+
+```bash
+npm test          # unit tests (packages/shared pricing/FSM/schemas)
+npm run test:e2e  # live-stack acceptance suite TC-01/02/03 (requires docker compose up + migrate + seed)
+```
+
 ## Repo layout
 
 ```
