@@ -26,7 +26,7 @@ interface SubscriptionRow {
   washes_used_this_period: number;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
-  created_at: string;
+  created_at: Date;
 }
 
 const SUB_COLS = `id, user_id, vehicle_id, plan_id, status, monthly_wash_quota,
@@ -35,7 +35,16 @@ const SUB_COLS = `id, user_id, vehicle_id, plan_id, status, monthly_wash_quota,
 function toDto(row: SubscriptionRow) {
   const plan = row.plan_id ? getPlan(row.plan_id) : null;
   return {
-    ...row,
+    id: row.id,
+    userId: row.user_id,
+    vehicleId: row.vehicle_id,
+    planId: row.plan_id,
+    status: row.status,
+    monthlyWashQuota: row.monthly_wash_quota,
+    washesUsedThisPeriod: row.washes_used_this_period,
+    currentPeriodEnd: row.current_period_end,
+    cancelAtPeriodEnd: row.cancel_at_period_end,
+    createdAt: row.created_at,
     planName: plan?.name ?? null,
     monthlyPriceCents: plan?.monthlyPriceCents ?? null,
   };
